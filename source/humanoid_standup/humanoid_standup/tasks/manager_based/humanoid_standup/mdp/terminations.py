@@ -14,7 +14,6 @@ from isaaclab.managers import SceneEntityCfg
 
 from .commands import MotionCommand
 from .library_commands import MulticlipMotionCommand
-from .rewards import _get_body_indexes
 
 
 def bad_anchor_pos(env: ManagerBasedRLEnv, threshold: float) -> torch.Tensor:
@@ -40,23 +39,15 @@ def bad_anchor_ori(
     return (motion_projected_gravity_b[:, 2] - robot_projected_gravity_b[:, 2]).abs() > threshold
 
 
-def bad_motion_body_pos(
-    env: ManagerBasedRLEnv, threshold: float, body_names: list[str] | None = None
-) -> torch.Tensor:
+def bad_motion_body_pos(env: ManagerBasedRLEnv, threshold: float) -> torch.Tensor:
     command: MotionCommand = env.command_manager.get_term("motion")
-
-    body_indexes = _get_body_indexes(command, body_names)
-    error = torch.norm(command.body_pos_relative_w[:, body_indexes] - command.robot_body_pos_w[:, body_indexes], dim=-1)
+    error = torch.norm(command.body_pos_relative_w - command.robot_body_pos_w, dim=-1)
     return torch.any(error > threshold, dim=-1)
 
 
-def bad_motion_body_pos_z_only(
-    env: ManagerBasedRLEnv, threshold: float, body_names: list[str] | None = None
-) -> torch.Tensor:
+def bad_motion_body_pos_z_only(env: ManagerBasedRLEnv, threshold: float) -> torch.Tensor:
     command: MotionCommand = env.command_manager.get_term("motion")
-
-    body_indexes = _get_body_indexes(command, body_names)
-    error = torch.abs(command.body_pos_relative_w[:, body_indexes, -1] - command.robot_body_pos_w[:, body_indexes, -1])
+    error = torch.abs(command.body_pos_relative_w[..., -1] - command.robot_body_pos_w[..., -1])
     return torch.any(error > threshold, dim=-1)
 
 
