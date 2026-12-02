@@ -16,11 +16,6 @@ from .commands import MotionCommand
 from .library_commands import MulticlipMotionCommand
 
 
-def bad_anchor_pos(env: ManagerBasedRLEnv, threshold: float) -> torch.Tensor:
-    command: MotionCommand = env.command_manager.get_term("motion")
-    return torch.norm(command.anchor_pos_w - command.robot_anchor_pos_w, dim=1) > threshold
-
-
 def bad_anchor_pos_z_only(env: ManagerBasedRLEnv, threshold: float) -> torch.Tensor:
     command: MotionCommand = env.command_manager.get_term("motion")
     return torch.abs(command.anchor_pos_w[:, -1] - command.robot_anchor_pos_w[:, -1]) > threshold
@@ -37,18 +32,6 @@ def bad_anchor_ori(
     robot_projected_gravity_b = math_utils.quat_apply_inverse(command.robot_anchor_quat_w, asset.data.GRAVITY_VEC_W)
 
     return (motion_projected_gravity_b[:, 2] - robot_projected_gravity_b[:, 2]).abs() > threshold
-
-
-def bad_motion_body_pos(env: ManagerBasedRLEnv, threshold: float) -> torch.Tensor:
-    command: MotionCommand = env.command_manager.get_term("motion")
-    error = torch.norm(command.body_pos_relative_w - command.robot_body_pos_w, dim=-1)
-    return torch.any(error > threshold, dim=-1)
-
-
-def bad_motion_body_pos_z_only(env: ManagerBasedRLEnv, threshold: float) -> torch.Tensor:
-    command: MotionCommand = env.command_manager.get_term("motion")
-    error = torch.abs(command.body_pos_relative_w[..., -1] - command.robot_body_pos_w[..., -1])
-    return torch.any(error > threshold, dim=-1)
 
 
 def motion_end(env: ManagerBasedRLEnv) -> torch.Tensor:
