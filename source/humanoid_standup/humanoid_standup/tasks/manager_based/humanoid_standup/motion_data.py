@@ -18,12 +18,9 @@ def load_motion(path, joint_names, body_names, fps):
         joints = [stored_joints.index(name) for name in joint_names]
         bodies = [stored_bodies.index(name) for name in body_names]
 
-        frames = data["joint_pos"].shape[0]
-
         result = {}
         for key, width in [("joint_pos", None), ("joint_vel", None), ("body_pos_w", 3),
                            ("body_quat_w", 4), ("body_lin_vel_w", 3), ("body_ang_vel_w", 3)]:
-            expected = (frames, len(stored_joints)) if width is None else (frames, len(stored_bodies), width)
             array = np.asarray(data[key], dtype=np.float32)
             result[key] = array[:, joints if width is None else bodies].copy()
 

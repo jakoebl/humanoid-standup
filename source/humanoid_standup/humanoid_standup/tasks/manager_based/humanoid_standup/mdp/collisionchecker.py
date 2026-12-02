@@ -1,5 +1,4 @@
 """Approximate reset floor checks using feet, hands, knees, and elbows."""
-import math
 import torch
 
 

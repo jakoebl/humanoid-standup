@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import math
-import numpy as np
-import os
 import torch
 from collections.abc import Sequence
 from dataclasses import MISSING
@@ -14,7 +12,7 @@ from .collisionchecker import CollisionChecker
 
 from isaaclab.assets import Articulation
 from isaaclab.managers import CommandTerm, CommandTermCfg
-from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg
+from isaaclab.markers import VisualizationMarkersCfg
 from isaaclab.markers.config import FRAME_MARKER_CFG
 from isaaclab.utils import configclass
 from isaaclab.utils.math import (

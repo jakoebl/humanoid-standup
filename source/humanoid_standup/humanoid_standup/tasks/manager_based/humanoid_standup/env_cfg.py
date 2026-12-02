@@ -1,8 +1,6 @@
 # Adapted from HybridRobotics/whole_body_tracking; see PROVENANCE.md.
 from __future__ import annotations
 
-from dataclasses import MISSING
-
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
