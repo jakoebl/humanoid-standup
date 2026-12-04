@@ -25,6 +25,7 @@ def main():
     parser.add_argument("output", type=Path, nargs="?", default=root / "data/beyondmimic/back.npz")
     parser.add_argument("--input-fps", type=float, default=120)
     parser.add_argument("--output-fps", type=float, default=50)
+    parser.add_argument("--keep-ankle-roll", action="store_true", help="Keep source ankle roll instead of zeroing it.")
     AppLauncher.add_app_launcher_args(parser)
     args = parser.parse_args()
     if args.input.resolve() == args.output.resolve():
@@ -143,7 +144,8 @@ def process(args, rows):
         root[:, 7:] = 0
         joint = robot.data.default_joint_pos.clone()
         joint[:, ids] = torch.as_tensor(linear[index, 3:], device=robot.device, dtype=torch.float32)
-        joint[:, [ids[i] for i in ankle_roll_ids]] = 0.0
+        if not args.keep_ankle_roll:
+            joint[:, [ids[i] for i in ankle_roll_ids]] = 0.0
         robot.write_root_state_to_sim(root)
         robot.write_joint_state_to_sim(joint, torch.zeros_like(joint))
         sim.physics_sim_view.update_articulations_kinematic()
