@@ -1,14 +1,15 @@
 """Robot ordering and control constants shared by the task and motion exporter."""
 
 JOINT_NAMES = [
-    f"{side}_{joint}_joint"
-    for side in ("left", "right")
-    for joint in ("hip_pitch", "hip_roll", "hip_yaw", "knee", "ankle_pitch", "ankle_roll")
-] + [f"waist_{axis}_joint" for axis in ("yaw", "roll", "pitch")] + [
-    f"{side}_{joint}_joint"
-    for side in ("left", "right")
-    for joint in ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow",
-                  "wrist_roll", "wrist_pitch", "wrist_yaw")
+    "left_hip_pitch_joint", "left_hip_roll_joint", "left_hip_yaw_joint",
+    "left_knee_joint", "left_ankle_pitch_joint", "left_ankle_roll_joint",
+    "right_hip_pitch_joint", "right_hip_roll_joint", "right_hip_yaw_joint",
+    "right_knee_joint", "right_ankle_pitch_joint", "right_ankle_roll_joint",
+    "waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint",
+    "left_shoulder_pitch_joint", "left_shoulder_roll_joint", "left_shoulder_yaw_joint", "left_elbow_joint",
+    "left_wrist_roll_joint", "left_wrist_pitch_joint", "left_wrist_yaw_joint",
+    "right_shoulder_pitch_joint", "right_shoulder_roll_joint", "right_shoulder_yaw_joint", "right_elbow_joint",
+    "right_wrist_roll_joint", "right_wrist_pitch_joint", "right_wrist_yaw_joint",
 ]
 BODY_NAMES = [
     "pelvis", "left_hip_roll_link", "left_knee_link", "left_ankle_roll_link",
@@ -16,9 +17,17 @@ BODY_NAMES = [
     "left_shoulder_roll_link", "left_elbow_link", "left_wrist_yaw_link",
     "right_shoulder_roll_link", "right_elbow_link", "right_wrist_yaw_link",
 ]
-CONTACT_BODY_NAMES = ["pelvis"] + [
-    "torso_link" if joint == "waist_pitch_joint" else joint.replace("_joint", "_link")
-    for joint in JOINT_NAMES
+CONTACT_BODY_NAMES = [
+    "pelvis",
+    "left_hip_pitch_link", "left_hip_roll_link", "left_hip_yaw_link",
+    "left_knee_link", "left_ankle_pitch_link", "left_ankle_roll_link",
+    "right_hip_pitch_link", "right_hip_roll_link", "right_hip_yaw_link",
+    "right_knee_link", "right_ankle_pitch_link", "right_ankle_roll_link",
+    "waist_yaw_link", "waist_roll_link", "torso_link",
+    "left_shoulder_pitch_link", "left_shoulder_roll_link", "left_shoulder_yaw_link", "left_elbow_link",
+    "left_wrist_roll_link", "left_wrist_pitch_link", "left_wrist_yaw_link",
+    "right_shoulder_pitch_link", "right_shoulder_roll_link", "right_shoulder_yaw_link", "right_elbow_link",
+    "right_wrist_roll_link", "right_wrist_pitch_link", "right_wrist_yaw_link",
 ]
 VELOCITY_RANGE = {
     "x": (-0.5, 0.5), "y": (-0.5, 0.5), "z": (-0.2, 0.2),
