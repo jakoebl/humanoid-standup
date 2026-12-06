@@ -10,33 +10,33 @@ from .standing_up import StandingUp
 from .foot_motion import StandingFootMotion
 PUSH_VELOCITY = 2.0
 
-def push_frame(length, step_dt):
-    """Choose the first sample within the final second, allowing response steps."""
+def push_frame(window_frames, step_dt):
+    """Choose the first sample within the window's final second, allowing response steps."""
     if not math.isfinite(step_dt) or not 0 < step_dt <= 1:
         raise ValueError("Standing pushes require a step duration in (0, 1] seconds.")
-    if (length - 1) * step_dt < 1.0 - 1e-9:
-        raise ValueError("Standing pushes require a clip at least one second long.")
-    return length - 1 - math.floor(1.0 / step_dt + 1e-9)
+    if (window_frames - 1) * step_dt < 1.0 - 1e-9:
+        raise ValueError("Standing pushes require an evaluation window at least one second long.")
+    return window_frames - 1 - math.floor(1.0 / step_dt + 1e-9)
 
 
 class StandingPush(StandingUp):
     name = "standing_push"
 
-    def __init__(self, num_envs, step_dt, movement_threshold=0.02):
+    def __init__(self, num_envs, step_dt, window_frames, movement_threshold=0.02):
         super().__init__(num_envs, step_dt)
         self.foot_motion = StandingFootMotion(num_envs, movement_threshold)
+        self.push_frame = push_frame(window_frames, step_dt)
 
-    def rollout_frames(self, reference_length):
-        return push_frame(reference_length, self.step_dt) + math.ceil(3.0 / self.step_dt - 1e-9) + 1
+    @property
+    def rollout_frames(self):
+        return self.push_frame + math.ceil(3.0 / self.step_dt - 1e-9) + 1
 
     def prepare(self, raw):
         super().prepare(raw)
         self.foot_motion.prepare(raw)
 
         motion = raw.command_manager.get_term("motion")
-        length = int(motion.motion.lengths[motion.cfg.play_clip_index].item())
-        self.push_frame = push_frame(length, self.step_dt)
-        self.required_intervals = self.rollout_frames(length) - 1 - self.push_frame
+        self.required_intervals = self.rollout_frames - 1 - self.push_frame
         self.response_duration = self.required_intervals * self.step_dt
         self.pushed = False
         # Sample without replacement, independently of simulation RNG consumption.
@@ -87,7 +87,7 @@ class StandingPush(StandingUp):
             "pushes_per_trial": int(self.pushed),
             "push_frame": self.push_frame,
             "push_time_s": self.push_frame * self.step_dt,
-            "standing_window": "push at start of final reference second; observe for three seconds; no measured-height gate",
+            "standing_window": "push at start of the evaluation window's final second; observe for three seconds; no measured-height gate",
             "horizontal_velocity_change_m_s": PUSH_VELOCITY,
             "direction": "independent uniform world-frame horizontal heading per trial",
             "vertical_velocity_change_m_s": 0.0,

@@ -65,13 +65,15 @@ class Jitteriness:
         self.motion = raw.command_manager.get_term("motion")
         index = self.motion.cfg.play_clip_index
         self.reference_start = int(self.motion.motion.offsets[index].item())
-        if int(self.motion.motion.lengths[index].item()) < 4:
+        self.reference_length = int(self.motion.motion.lengths[index].item())
+        if self.reference_length < 4:
             raise ValueError("Joint jerk evaluation requires at least four clip frames.")
         self.joint_names = [raw.scene["robot"].joint_names[i] for i in self.motion.joint_indexes]
 
     def observe(self, raw, frame, rewards=None):
         # Read the unperturbed clip directly, excluding randomized reset/encoder offsets.
-        reference = self.motion.motion.joint_pos[self.reference_start + frame][self.motion.joint_indexes]
+        reference_frame = min(frame, self.reference_length - 1)
+        reference = self.motion.motion.joint_pos[self.reference_start + reference_frame][self.motion.joint_indexes]
         policy = self.motion.robot_joint_pos
         self.update(frame, policy.cpu().numpy(), reference.cpu().numpy())
 

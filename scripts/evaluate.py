@@ -13,6 +13,8 @@ random_attempts records ten randomly chosen trials and requires --record.
 --record: render videos by replaying the cached states in MuJoCo; disabled by default.
 --output: fresh result directory; defaults to evaluation/<run>_<model>_<YYYY-MM-DD_HH-MM-SS>.
 --seed: evaluation seed (default: 42).
+--duration: rollout length in seconds (default: 10); the final reference frame is held after the clip ends.
+standing_push pushes at the start of the rollout's final second and observes three more seconds.
 --foot-movement-threshold: post-standing foot displacement tolerance in meters (default: 0.02).
 --foot-lift-threshold: upward ankle displacement after standing in meters (default: 0.02).
 --device: simulation and policy device (default: cuda:0).
@@ -173,6 +175,7 @@ def main():
     parser.add_argument("--record", action="store_true", help="Render videos by replaying the cached states in MuJoCo.")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--duration", type=float, default=10.0)
     parser.add_argument("--foot-movement-threshold", type=float, default=0.1)
     parser.add_argument("--foot-lift-threshold", type=float, default=0.02)
     parser.add_argument("--device", default="cuda:0")
@@ -186,6 +189,8 @@ def main():
         parser.error("--foot-movement-threshold must be finite and nonnegative.")
     if not math.isfinite(args.foot_lift_threshold) or args.foot_lift_threshold < 0:
         parser.error("--foot-lift-threshold must be finite and nonnegative.")
+    if not math.isfinite(args.duration) or args.duration <= 0:
+        parser.error("--duration must be finite and positive.")
     if args.criterion == "random_attempts" and not args.record:
         parser.error("--criterion random_attempts requires --record.")
     try:
@@ -248,7 +253,7 @@ def main():
         env_cfg.commands.motion.motion_files = [str(clip) for clip in clips]
         # start from frame 0
         env_cfg.commands.motion.sampling_mode = "start"
-        env_cfg.commands.motion.hold_final_frame = args.criterion == "standing_push"
+        env_cfg.commands.motion.hold_final_frame = True
         env_cfg.commands.motion.debug_vis = False
 
         # Retain configured randomization, but never terminate or reset early.
@@ -282,7 +287,7 @@ def main():
             destination = output / f"{index:02d}_{clips[index].stem}"
             destination.mkdir(parents=True, exist_ok=True)
             raw = env.unwrapped
-            length = int(raw.command_manager.get_term("motion").motion.lengths[index].item())
+            length = round(args.duration / raw.step_dt) + 1
             with ExitStack() as stack:
                 evaluations = []
 
@@ -303,9 +308,9 @@ def main():
                 if record_video and args.criterion in (None, "random_attempts"):
                     evaluations.append(RandomAttempts(raw.num_envs, args.seed))
                 if args.criterion == "standing_push":
-                    push_evaluation = StandingPush(raw.num_envs, raw.step_dt, args.foot_movement_threshold)
+                    push_evaluation = StandingPush(raw.num_envs, raw.step_dt, length, args.foot_movement_threshold)
                     evaluations.append(push_evaluation)
-                    length = push_evaluation.rollout_frames(length)
+                    length = push_evaluation.rollout_frames
 
 
                 print(f"Evaluating clip {index}: {raw.num_envs} trials, {length - 1} steps...", flush=True)
