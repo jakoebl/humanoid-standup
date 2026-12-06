@@ -239,7 +239,7 @@ def main():
         from evaluate.rewards import RewardEvaluation, TrajectoryCache
         from evaluate.standing_up import StandingUp
         from evaluate.standing_push import StandingPush
-        from evaluate.videos import render_attempts
+        from evaluate.videos import VideoRenderer
 
         from humanoid_standup.tasks.manager_based.humanoid_standup.env_cfg import CommandsCfg
 
@@ -284,16 +284,16 @@ def main():
         policy = runner.get_inference_policy(device=args.device)
 
         indexes = range(len(clips)) if args.clip_index is None else [args.clip_index]
-        for index in indexes:
-            destination = output / f"{index:02d}_{clips[index].stem}"
-            destination.mkdir(parents=True, exist_ok=True)
-            raw = env.unwrapped
-            length = round(args.duration / raw.step_dt) + 1
-            with ExitStack() as stack:
+        with ExitStack() as caches, VideoRenderer() as renderer:
+            for index in indexes:
+                destination = output / f"{index:02d}_{clips[index].stem}"
+                destination.mkdir(parents=True, exist_ok=True)
+                raw = env.unwrapped
+                length = round(args.duration / raw.step_dt) + 1
                 evaluations = []
 
                 if args.criterion in (None, "worst_rewards"):
-                    evaluations.append(stack.enter_context(RewardEvaluation(raw, length, destination, record_video)))
+                    evaluations.append(caches.enter_context(RewardEvaluation(raw, length, destination)))
                 if args.criterion in (None, "foot_motion"):
                     evaluations.append(StandingFootMotion(raw.num_envs, args.foot_movement_threshold))                
                 if args.criterion in (None, "lifted_foot"):
@@ -319,7 +319,7 @@ def main():
                 cache = next((item for item in evaluations if isinstance(item, RewardEvaluation)), None)
                 observers = list(evaluations)
                 if record_video and cache is None:
-                    cache = stack.enter_context(TrajectoryCache(raw, length, destination))
+                    cache = caches.enter_context(TrajectoryCache(raw, length, destination))
                     observers.append(cache)
                 run_clip(env, policy, index, observers, num_frames=length)
 
@@ -337,10 +337,11 @@ def main():
                 for evaluation in evaluations:
                     evaluation.save(destination)
                 for evaluation in evaluations:
-                    criterion = {"jitteriness": "jitteriness", "standing_foot_motion": "foot_motion",
+                    criterion = {"rewards": "worst_rewards", "jitteriness": "jitteriness",
+                                 "standing_foot_motion": "foot_motion",
                                  "standing_push": "standing_push", "random_attempts": "random_attempts"}.get(evaluation.name)
                     if record_video and criterion is not None:
-                        render_attempts(raw, cache.states, evaluation.video_attempts(), destination, criterion=criterion)
+                        renderer.render(raw, cache.states, evaluation.video_attempts(), destination, criterion=criterion)
         print(f"Evaluation results: {output}", flush=True)
     
     

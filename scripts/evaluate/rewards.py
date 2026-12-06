@@ -7,8 +7,6 @@ import tempfile
 import numpy as np
 import torch
 
-from .videos import render_attempts
-
 
 def worst_attempts(totals, count=10):
     """Rank total rewards ascending, breaking ties by environment index."""
@@ -102,9 +100,8 @@ class TrajectoryCache:
 class RewardEvaluation(TrajectoryCache):
     name = "rewards"
 
-    def __init__(self, raw, length, output, record_video=False):
+    def __init__(self, raw, length, output):
         super().__init__(raw, length, output)
-        self.record_video = record_video
         self.totals = np.zeros(raw.num_envs, dtype=np.float64)
 
     def observe(self, raw, frame, rewards):
@@ -126,8 +123,6 @@ class RewardEvaluation(TrajectoryCache):
             writer.writerow(["env_id", "total_reward"])
             writer.writerows(enumerate(self.totals.tolist()))
         save_reward_histogram(self.totals, output)
-        attempts = worst_attempts(self.totals)
-        if self.record_video:
-            print(f"Worst total reward: {attempts[0]['total_reward']:.6f}; rendering {len(attempts)} videos...",
-                  flush=True)
-            render_attempts(self.raw, self.states, attempts, Path(output))
+
+    def video_attempts(self):
+        return worst_attempts(self.totals)
