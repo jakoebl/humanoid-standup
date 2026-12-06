@@ -243,7 +243,7 @@ class RewardsCfg:
 
     joint_limit = RewTerm(
         func=mdp.joint_pos_limits,
-        weight=-100.0,
+        weight=-10.0,
         params={"asset_cfg": SceneEntityCfg("robot", joint_names=[".*"])},
     )
     
@@ -253,11 +253,11 @@ class RewardsCfg:
         params={"asset_cfg": SceneEntityCfg("robot", joint_names=JOINT_NAMES, preserve_order=True)},
     )
 
-    self_collisions = RewTerm(
-        func=mdp.self_collision_cost,
-        weight=-1.0,
-        params={"sensor_names": ["self_contact_" + name for name in CONTACT_BODY_NAMES]},
-    )
+    # self_collisions = RewTerm(
+    #     func=mdp.self_collision_cost,
+    #     weight=-1.0,
+    #     params={"sensor_names": ["self_contact_" + name for name in CONTACT_BODY_NAMES]},
+    # )
 
 
 @configclass
