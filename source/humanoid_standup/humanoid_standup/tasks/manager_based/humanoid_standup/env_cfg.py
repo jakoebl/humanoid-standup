@@ -253,11 +253,11 @@ class RewardsCfg:
         params={"asset_cfg": SceneEntityCfg("robot", joint_names=JOINT_NAMES, preserve_order=True)},
     )
 
-    # self_collisions = RewTerm(
-    #     func=mdp.self_collision_cost,
-    #     weight=-1.0,
-    #     params={"sensor_names": ["self_contact_" + name for name in CONTACT_BODY_NAMES]},
-    # )
+    self_collisions = RewTerm(
+        func=mdp.self_collision_cost,
+        weight=0.0,
+        params={"sensor_names": ["self_contact_" + name for name in CONTACT_BODY_NAMES]},
+    )
 
 
 @configclass
@@ -308,13 +308,14 @@ class HumanoidStandupEnvCfg(ManagerBasedRLEnvCfg):
     def __post_init__(self):
         """Post initialization."""
         # One-to-many contact filtering excludes ground contacts from self-contact cost.
-        for body in CONTACT_BODY_NAMES:
-            setattr(self.scene, "self_contact_" + body, ContactSensorCfg(
-                prim_path="{ENV_REGEX_NS}/Robot/" + body,
-                filter_prim_paths_expr=["{ENV_REGEX_NS}/Robot/" + other for other in CONTACT_BODY_NAMES if other != body],
-                history_length=4,
-                update_period=0.0, force_threshold=10.0,
-            ))
+        if self.rewards.self_collisions.weight != 0.0:
+            for body in CONTACT_BODY_NAMES:
+                setattr(self.scene, "self_contact_" + body, ContactSensorCfg(
+                    prim_path="{ENV_REGEX_NS}/Robot/" + body,
+                    filter_prim_paths_expr=["{ENV_REGEX_NS}/Robot/" + other for other in CONTACT_BODY_NAMES if other != body],
+                    history_length=4,
+                    update_period=0.0, force_threshold=10.0,
+                ))
         # general settings
         self.decimation = 4
         self.episode_length_s = 10.0
