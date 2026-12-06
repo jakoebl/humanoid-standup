@@ -1,16 +1,13 @@
 """Cumulative reward ranking and video replay of the ten worst attempts."""
 
 import csv
-import math
-import os
 from pathlib import Path
 import tempfile
 
 import numpy as np
 import torch
 
-MJCF = Path(__file__).resolve().parents[2] / "data" / "mujoco" / "g1" / "scene_29dof.xml"
-WIDTH, HEIGHT = 1280, 720
+from .videos import render_attempts
 
 
 def worst_attempts(totals, count=10):
@@ -68,65 +65,6 @@ def save_reward_histogram(totals, output):
         '</g></svg>',
     ])
     (output / "reward_histogram.svg").write_text("\n".join(svg), encoding="utf-8")
-
-
-def render_attempts(raw, states, attempts, output, criterion="worst_rewards"):
-    """Replay cached physical states in MuJoCo without stepping the policy."""
-    if not attempts:
-        return
-    os.environ["MUJOCO_GL"] = "egl"
-    import imageio.v2 as imageio
-    import mujoco
-
-    model = mujoco.MjModel.from_xml_path(str(MJCF))
-    model.vis.global_.offwidth, model.vis.global_.offheight = WIDTH, HEIGHT
-    # Vertical field of view of Isaac Sim's default perspective camera at 16:9.
-    model.vis.global_.fovy = 36.0
-    data = mujoco.MjData(model)
-    # Isaac Lab orders joints breadth-first, MuJoCo in file order.
-    robot = raw.scene["robot"]
-    joint_qpos = [model.joint(name).qposadr[0] for name in robot.joint_names]
-    origins = raw.scene.env_origins.cpu().numpy()
-    # Follow the pelvis from (1.5, 1.5, 1.5), like the task's Isaac Lab viewer.
-    camera = mujoco.MjvCamera()
-    camera.distance = math.sqrt(3) * 1.5
-    camera.azimuth = 225.0
-    camera.elevation = -math.degrees(math.asin(1 / math.sqrt(3)))
-    output = Path(output)
-    output.mkdir(parents=True, exist_ok=True)
-    combined_destination = output / f"{criterion}.mp4"
-    combined_temporary = output / f"{criterion}.partial.mp4"
-    try:
-        with mujoco.Renderer(model, HEIGHT, WIDTH) as renderer, \
-                imageio.get_writer(combined_temporary, fps=1 / raw.step_dt, codec="libx264",
-                                   pixelformat="yuv420p", macro_block_size=2) as combined:
-            for attempt in attempts:
-                env_id = attempt["env_id"]
-                destination = output / attempt["video"]
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                temporary = destination.with_suffix(".partial.mp4")
-                try:
-                    with imageio.get_writer(temporary, fps=1 / raw.step_dt, codec="libx264",
-                                            pixelformat="yuv420p", macro_block_size=2) as writer:
-                        for state in states[:, env_id]:
-                            data.qpos[:3] = state[:3] - origins[env_id]
-                            data.qpos[3:7] = state[3:7]
-                            data.qpos[joint_qpos] = state[13:13 + robot.num_joints]
-                            mujoco.mj_kinematics(model, data)
-                            camera.lookat[:] = data.qpos[:3]
-                            renderer.update_scene(data, camera)
-                            rgb = renderer.render()
-                            writer.append_data(rgb)
-                            combined.append_data(rgb)
-                    temporary.replace(destination)
-                    print(f"Saved {destination}", flush=True)
-                finally:
-                    temporary.unlink(missing_ok=True)
-        combined_temporary.replace(combined_destination)
-        print(f"Saved {combined_destination}", flush=True)
-    finally:
-        combined_temporary.unlink(missing_ok=True)
-
 
 
 class TrajectoryCache:

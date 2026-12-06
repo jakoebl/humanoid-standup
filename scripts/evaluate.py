@@ -236,9 +236,10 @@ def main():
         from evaluate.lifted_foot import LiftedFoot
         from evaluate.random_attempts import RandomAttempts
         from evaluate.foot_motion import StandingFootMotion
-        from evaluate.rewards import RewardEvaluation, TrajectoryCache, render_attempts
+        from evaluate.rewards import RewardEvaluation, TrajectoryCache
         from evaluate.standing_up import StandingUp
         from evaluate.standing_push import StandingPush
+        from evaluate.videos import render_attempts
 
         from humanoid_standup.tasks.manager_based.humanoid_standup.env_cfg import CommandsCfg
 
