@@ -52,11 +52,13 @@ def tracking_policy_metadata(env):
         raise ValueError("Deployment joint-velocity observations require zero default velocity.")
     names = env.observation_manager.active_terms["policy"]
     expected = ["gravity", "base_ang_vel", "joint_pos", "joint_vel", "actions"]
-    if names != expected:
-        raise ValueError(f"Unsupported deployment observation layout: {names}")
     aliases = ["projected_gravity", "base_ang_vel", "joint_pos_rel", "joint_vel_rel", "last_action"]
     functions = ["imu_projected_gravity", "imu_ang_vel", "selected_joint_pos_rel",
                  "selected_joint_vel_rel", "last_action"]
+    if names == expected + ["goal"]:
+        expected, aliases, functions = expected + ["goal"], aliases + ["goal_one_hot"], functions + ["motion_goal_one_hot"]
+    if names != expected:
+        raise ValueError(f"Unsupported deployment observation layout: {names}")
     group = env.observation_manager.cfg.policy
     obs_terms = {}
     for name, alias, function in zip(names, aliases, functions):
@@ -90,7 +92,8 @@ def attach_tracking_metadata(env, model_path):
     metadata = tracking_policy_metadata(env)
     model = onnx.load(model_path)
     count = len(metadata["joint_order"])
-    for values, width in ((model.graph.input, 6 + 3 * count), (model.graph.output, count)):
+    goal = 2 * ("goal_one_hot" in metadata["obs_terms"])
+    for values, width in ((model.graph.input, 6 + 3 * count + goal), (model.graph.output, count)):
         if len(values) != 1:
             raise ValueError("Deployment requires one model input and one output.")
         tensor = values[0].type.tensor_type
