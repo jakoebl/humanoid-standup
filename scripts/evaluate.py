@@ -82,6 +82,7 @@ def configure_evaluation_randomization(cfg, motion_defaults):
     cfg.observations.policy.enable_corruption = True
     cfg.commands.motion.pose_range = deepcopy(motion_defaults.pose_range)
     cfg.commands.motion.joint_position_range = motion_defaults.joint_position_range
+    cfg.commands.motion.lie_down_end_spawn_probability = 0.0
 
 
 def statistics(value):

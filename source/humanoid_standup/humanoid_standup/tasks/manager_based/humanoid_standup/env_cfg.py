@@ -347,6 +347,11 @@ class LiedownObservationsCfg(ObservationsCfg):
 class HumanoidStandupLiedownEnvCfg(HumanoidStandupEnvCfg):
     observations: LiedownObservationsCfg = LiedownObservationsCfg()
 
+    def __post_init__(self):
+        super().__post_init__()
+        self.commands.motion.lie_down_end_spawns = {"stomach": "lie_down_stomach"}
+        self.commands.motion.lie_down_end_spawn_probability = 0.25
+
 
 @configclass
 class HumanoidStandupPlayEnvCfg(HumanoidStandupEnvCfg):
