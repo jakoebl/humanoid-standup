@@ -4,7 +4,7 @@ import math
 import torch
 from collections.abc import Sequence
 from dataclasses import MISSING
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from ..constants import JOINT_NAMES
 from ..motion_data import load_motion
@@ -27,6 +27,22 @@ from isaaclab.utils.math import (
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
+
+
+POSE_KEYS = ("x", "y", "z", "roll", "pitch", "yaw")
+
+
+class ResetPoses(NamedTuple):
+    """Root positions, root orientations and joint positions of a batch of reset poses."""
+
+    root_pos: torch.Tensor
+    root_quat: torch.Tensor
+    joint_pos: torch.Tensor
+
+
+def first_true_per_row(mask, count):
+    """Mask (rows, columns) keeping only the first count true entries of each row."""
+    return mask & (mask.cumsum(1) <= count)
 
 
 class MotionLoader:
@@ -166,91 +182,112 @@ class MotionCommand(CommandTerm):
         self._current_bin_failed.zero_()
 
     def _resample_command(self, env_ids: Sequence[int]):
+        """Spawn each environment in the first valid noisy candidate around its reference pose.
+
+        Candidates are checked in batched forward kinematics and only the chosen pose is written to the simulator.
+        Environments without a valid candidate after all rounds spawn in the noise-free reference pose.
+        """
         if len(env_ids) == 0:
             return
         self._sample_frames(env_ids)
+        env_ids = torch.as_tensor(env_ids, dtype=torch.long, device=self.device)
+        reference_poses = self._reference_reset_poses(env_ids)
+        reset_velocities = self._sample_reset_velocities(env_ids)
+        spawn_poses = self._select_spawn_poses(env_ids, reference_poses)
+        self._write_reset_states(env_ids, spawn_poses, reset_velocities)
+        self.update_relative_body_poses()
 
-        # Preserve the reference root state for retries.
-        root_pos = self.body_pos_w[:, 0].clone()
-        base_root_pos = root_pos.clone()
-        root_ori = self.body_quat_w[:, 0].clone()
-        base_root_ori = root_ori.clone()
-        root_lin_vel = self.body_lin_vel_w[:, 0].clone()
-        root_ang_vel = self.body_ang_vel_w[:, 0].clone()
-
-        # Sample the initial root pose from the reference.
-        root_pos[env_ids], root_ori[env_ids] = self._sample_reset_root_pose(env_ids, base_root_pos, base_root_ori)
-
-        # Randomize reset velocities
-        range_list = [self.cfg.velocity_range.get(key, (0.0, 0.0)) for key in ["x", "y", "z", "roll", "pitch", "yaw"]]
-        ranges = torch.tensor(range_list, device=self.device)
-        rand_samples = sample_uniform(ranges[:, 0], ranges[:, 1], (len(env_ids), 6), device=self.device)
-        root_lin_vel[env_ids] += rand_samples[:, :3]
-        root_ang_vel[env_ids] += rand_samples[:, 3:]
-
-        # Keep reference joints unchanged between samples.
-        joint_pos = self.motion.joint_pos[self.time_steps].clone()
-        joint_vel = self.motion.joint_vel[self.time_steps].clone()
-
-        # Initialize CollisionChecker
+    def _reset_collision_checker(self):
+        """Collision checker for reset poses, created on first use."""
         if not hasattr(self, "_collision_checker"):
             self._collision_checker = CollisionChecker(
                 self.robot, self._env.scene.env_origins, self.cfg.reset_penetration_tolerance,
                 min_foot_distance=self.cfg.reset_min_foot_distance,
             )
+        return self._collision_checker
 
-        # pending includes all envs that failed collision check and need to be resampled
-        pending = env_ids.tolist()
-        for pose_attempt in range(self.cfg.reset_root_pose_attempts):
-            # list empty meaning all envs pass
-            if not pending:
+    def _reference_reset_poses(self, env_ids):
+        """Noise-free root pose and joint positions of the sampled reference frames."""
+        return ResetPoses(self.body_pos_w[env_ids, 0], self.body_quat_w[env_ids, 0],
+                          self.motion.joint_pos[self.time_steps[env_ids]])
+
+    def _sample_reset_velocities(self, env_ids):
+        """Reference root linear and angular velocities plus uniform noise from velocity_range."""
+        ranges = torch.tensor([self.cfg.velocity_range.get(key, (0.0, 0.0)) for key in POSE_KEYS], device=self.device)
+        reference_velocities = torch.cat([self.body_lin_vel_w[env_ids, 0], self.body_ang_vel_w[env_ids, 0]], dim=-1)
+        return reference_velocities + sample_uniform(ranges[:, 0], ranges[:, 1], (len(env_ids), 6), device=self.device)
+
+    def _select_spawn_poses(self, env_ids, reference_poses):
+        """First accepted candidate per environment; each round retries unresolved environments with more candidates."""
+        checker = self._reset_collision_checker()
+        reference_overlap = checker.overlap_depths(*checker.body_poses(*reference_poses))
+        allowed_overlap = reference_overlap + self.cfg.reset_overlap_tolerance
+        joint_limits = self.robot.data.soft_joint_pos_limits[env_ids]
+        spawn_poses = ResetPoses(*(values.clone() for values in reference_poses))
+        unresolved = torch.arange(len(env_ids), device=self.device)
+        for round_index in range(self.cfg.reset_rounds):
+            round_growth = self.cfg.reset_candidate_growth**round_index
+            candidates_per_env = self.cfg.reset_candidates * round_growth
+            candidate_batch_index = unresolved.repeat_interleave(candidates_per_env)
+            candidates = self._sample_reset_candidates(reference_poses, joint_limits, candidate_batch_index)
+            accepted = self._accepted_candidates(
+                candidates, env_ids[candidate_batch_index], allowed_overlap[candidate_batch_index],
+                candidates_per_env, self.cfg.reset_overlap_checks * round_growth,
+            )
+            resolved = accepted.any(1)
+            first_accepted = torch.nonzero(resolved)[:, 0] * candidates_per_env + accepted[resolved].int().argmax(1)
+            for spawn_values, candidate_values in zip(spawn_poses, candidates):
+                spawn_values[unresolved[resolved]] = candidate_values[first_accepted]
+            unresolved = unresolved[~resolved]
+            if not len(unresolved):
                 break
+        return spawn_poses
 
-            # root pose resampling every few attempts
-            if pose_attempt:
-                root_pos[pending], root_ori[pending] = self._sample_reset_root_pose(pending, base_root_pos, base_root_ori)
-            root_state = torch.cat([root_pos, root_ori, root_lin_vel, root_ang_vel], dim=-1)
-
-            #joint pos resampling
-            for _ in range(self.cfg.reset_joint_noise_attempts):
-                self._sample_and_apply_reset_pose(pending, joint_pos, joint_vel, root_state)
-                # update pending so only failed envs are retried
-                pending = self._collision_checker.invalid_envs(pending)
-                if not pending:
-                    break
-        # Exhausted retries leave the final attempted pose applied.
-        self.update_relative_body_poses()
-
-    def _sample_reset_root_pose(self, env_ids, reference_pos, reference_ori):
-        """Sample initial root noise from the reference pose."""
-        # Draw independent position and orientation offsets.
-        ranges = torch.tensor([self.cfg.pose_range.get(key, (0.0, 0.0))
-                               for key in ("x", "y", "z", "roll", "pitch", "yaw")], device=self.device)
-        noise = sample_uniform(ranges[:, 0], ranges[:, 1], (len(env_ids), 6), device=self.device)
-        delta = quat_from_euler_xyz(noise[:, 3], noise[:, 4], noise[:, 5])
-        return reference_pos[env_ids] + noise[:, :3], quat_mul(delta, reference_ori[env_ids])
-
-    def _sample_and_apply_reset_pose(self, env_ids, reference_joints, joint_vel, root_state):
-        """Apply fresh joint noise and refresh collision-check transforms."""
-        ids = torch.tensor(env_ids, dtype=torch.long, device=self.device)
-
-        # Start each joint sample from the reference, then enforce joint limits.
-        positions = reference_joints[ids].clone()
-        positions[:, self.joint_indexes] += sample_uniform(
-            *self.cfg.joint_position_range, (len(ids), len(self.joint_indexes)), self.device
+    def _sample_reset_candidates(self, reference_poses, joint_limits, candidate_batch_index):
+        """One noisy pose per entry of candidate_batch_index around its reference pose, within joint limits."""
+        root_pos, root_quat = self._sample_reset_root_pose(
+            candidate_batch_index, reference_poses.root_pos, reference_poses.root_quat
         )
-        limits = self.robot.data.soft_joint_pos_limits[ids]
-        positions = torch.clip(positions, limits[:, :, 0], limits[:, :, 1])
+        joint_pos = reference_poses.joint_pos[candidate_batch_index].clone()
+        joint_pos[:, self.joint_indexes] += sample_uniform(
+            *self.cfg.joint_position_range, (len(candidate_batch_index), len(self.joint_indexes)), self.device
+        )
+        limits = joint_limits[candidate_batch_index]
+        return ResetPoses(root_pos, root_quat, torch.clip(joint_pos, limits[:, :, 0], limits[:, :, 1]))
 
-        # Apply the candidate only to environments still being retried.
-        self.robot.write_joint_state_to_sim(positions, joint_vel[ids], env_ids=ids)
-        self.robot.write_root_state_to_sim(root_state[ids], env_ids=ids)
-        self.robot.reset(ids)
+    def _accepted_candidates(
+        self, candidates, candidate_env_ids, allowed_overlap, candidates_per_env, overlap_checks_per_env
+    ):
+        """Mask (environments, candidates_per_env) of candidates passing the floor checks within the allowed overlap.
 
-        # Refresh body transforms without advancing physics.
+        Consecutive candidates belong to the same environment; only the first overlap_checks_per_env candidates of an
+        environment that pass the floor checks get the more expensive overlap check.
+        """
+        checker = self._reset_collision_checker()
+        body_positions, body_rotations = checker.body_poses(*candidates)
+        above_floor = checker.passes_floor_checks(body_positions, candidate_env_ids).view(-1, candidates_per_env)
+        overlap_checked = torch.nonzero(first_true_per_row(above_floor, overlap_checks_per_env).flatten())[:, 0]
+        overlap = checker.overlap_depths(body_positions[overlap_checked], body_rotations[overlap_checked])
+        accepted = torch.zeros(len(candidate_env_ids), dtype=torch.bool, device=self.device)
+        accepted[overlap_checked] = (overlap <= allowed_overlap[overlap_checked]).all(1)
+        return accepted.view(-1, candidates_per_env)
+
+    def _write_reset_states(self, env_ids, spawn_poses, reset_velocities):
+        """Write spawn poses with reference joint velocities; refresh body transforms without stepping physics."""
+        reference_joint_vel = self.motion.joint_vel[self.time_steps[env_ids]]
+        self.robot.write_joint_state_to_sim(spawn_poses.joint_pos, reference_joint_vel, env_ids=env_ids)
+        self.robot.write_root_state_to_sim(
+            torch.cat([spawn_poses.root_pos, spawn_poses.root_quat, reset_velocities], dim=-1), env_ids=env_ids)
+        self.robot.reset(env_ids)
         self._env.sim.physics_sim_view.update_articulations_kinematic()
         self.robot.update(self._env.physics_dt)
 
+    def _sample_reset_root_pose(self, env_ids, reference_pos, reference_ori):
+        """Reference root pose with independent uniform position and orientation offsets from pose_range."""
+        ranges = torch.tensor([self.cfg.pose_range.get(key, (0.0, 0.0)) for key in POSE_KEYS], device=self.device)
+        noise = sample_uniform(ranges[:, 0], ranges[:, 1], (len(env_ids), 6), device=self.device)
+        delta = quat_from_euler_xyz(noise[:, 3], noise[:, 4], noise[:, 5])
+        return reference_pos[env_ids] + noise[:, :3], quat_mul(delta, reference_ori[env_ids])
 
     def update_relative_body_poses(self):
         anchor_pos_w_repeat = self.anchor_pos_w[:, None, :].repeat(1, len(self.cfg.body_names), 1)
@@ -390,8 +427,15 @@ class MotionCommandCfg(CommandTermCfg):
     reset_penetration_tolerance: float = 1e-4
     # Minimum 3D distance between ankle-roll links during reset (meters).
     reset_min_foot_distance: float = 0.1
-    reset_joint_noise_attempts: int = 64
-    reset_root_pose_attempts: int = 8
+    reset_overlap_tolerance: float = 0.005
+    """Reject reset candidates whose collider hulls penetrate each other this much deeper than the reference (m)."""
+    reset_candidates: int = 16
+    """Noisy candidates per resetting environment in the first round."""
+    reset_overlap_checks: int = 4
+    """Floor-valid candidates per environment whose hull overlap is checked in the first round."""
+    reset_candidate_growth: int = 4
+    """Each further round retries the remaining environments with this many times more candidates and checks."""
+    reset_rounds: int = 4
 
     sampling_mode: str = "adaptive"
 
