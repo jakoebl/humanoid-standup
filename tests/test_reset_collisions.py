@@ -29,7 +29,7 @@ class ResetCandidateTest(unittest.TestCase):
             data=SimpleNamespace(soft_joint_pos_limits=torch.tensor([[[-10.0, 10.0]] * 2] * count)),
             write_joint_state_to_sim=Mock(), write_root_state_to_sim=Mock(), reset=Mock(), update=Mock())
         command = SimpleNamespace(
-            device="cpu", num_envs=count, robot=robot, joint_indexes=[0, 1],
+            device="cpu", num_envs=count, robot=robot, joint_indexes=[0, 1], full_range_joint_indexes=[],
             cfg=SimpleNamespace(pose_range={}, velocity_range={}, joint_position_range=(-0.3, 0.3),
                                 reset_overlap_tolerance=0.5, reset_candidates=2, reset_overlap_checks=1,
                                 reset_candidate_growth=2, reset_rounds=2),

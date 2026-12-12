@@ -101,7 +101,8 @@ class CommandsCfg:
             "yaw": (-0.2, 0.2),
         },
         velocity_range=VELOCITY_RANGE,
-        joint_position_range=(-0.3, 0.3),
+        joint_position_range=(-0.6, 0.6),
+        full_range_joint_names=[".*_shoulder_.*_joint", ".*_elbow_joint", ".*_wrist_.*_joint"],
         motion_file=str(Path(__file__).resolve().parents[6] / "data/beyondmimic/back.npz"),
         anchor_body_name="torso_link",
         body_names=BODY_NAMES,
@@ -361,6 +362,7 @@ class HumanoidStandupPlayEnvCfg(HumanoidStandupEnvCfg):
         self.commands.motion.pose_range = {}
         self.commands.motion.velocity_range = {}
         self.commands.motion.joint_position_range = (0.0, 0.0)
+        self.commands.motion.full_range_joint_names = []
         self.commands.motion.play_clip_index = 0
         self.commands.motion.sampling_mode = "start"
         self.commands.motion.debug_vis = False

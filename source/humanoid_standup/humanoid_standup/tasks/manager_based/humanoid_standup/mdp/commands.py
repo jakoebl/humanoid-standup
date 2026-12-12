@@ -88,6 +88,7 @@ class MotionCommand(CommandTerm):
         )
 
         self.joint_indexes = self.robot.find_joints(JOINT_NAMES, preserve_order=True)[0]
+        self.full_range_joint_indexes = self.robot.find_joints(self.cfg.full_range_joint_names)[0]
         self.motion = self._load_motion(env)
         self.time_steps = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
         self.body_pos_relative_w = torch.zeros(self.num_envs, len(cfg.body_names), 3, device=self.device)
@@ -244,7 +245,10 @@ class MotionCommand(CommandTerm):
         return spawn_poses
 
     def _sample_reset_candidates(self, reference_poses, joint_limits, candidate_batch_index):
-        """One noisy pose per entry of candidate_batch_index around its reference pose, within joint limits."""
+        """One noisy pose per entry of candidate_batch_index around its reference pose, within joint limits.
+
+        Joints in full_range_joint_names ignore the reference and are drawn uniformly between their joint limits.
+        """
         root_pos, root_quat = self._sample_reset_root_pose(
             candidate_batch_index, reference_poses.root_pos, reference_poses.root_quat
         )
@@ -253,7 +257,12 @@ class MotionCommand(CommandTerm):
             *self.cfg.joint_position_range, (len(candidate_batch_index), len(self.joint_indexes)), self.device
         )
         limits = joint_limits[candidate_batch_index]
-        return ResetPoses(root_pos, root_quat, torch.clip(joint_pos, limits[:, :, 0], limits[:, :, 1]))
+        joint_pos = torch.clip(joint_pos, limits[:, :, 0], limits[:, :, 1])
+        full_range_limits = limits[:, self.full_range_joint_indexes]
+        joint_pos[:, self.full_range_joint_indexes] = sample_uniform(
+            full_range_limits[:, :, 0], full_range_limits[:, :, 1], full_range_limits.shape[:2], self.device
+        )
+        return ResetPoses(root_pos, root_quat, joint_pos)
 
     def _accepted_candidates(
         self, candidates, candidate_env_ids, allowed_overlap, candidates_per_env, overlap_checks_per_env
@@ -422,6 +431,8 @@ class MotionCommandCfg(CommandTermCfg):
     velocity_range: dict[str, tuple[float, float]] = {}
 
     joint_position_range: tuple[float, float] = (-0.52, 0.52)
+    full_range_joint_names: list[str] = []
+    """Joint expressions spawned uniformly within their joint limits instead of around the reference."""
 
     # Accept contact, but reject penetration deeper than numerical tolerance.
     reset_penetration_tolerance: float = 1e-4
