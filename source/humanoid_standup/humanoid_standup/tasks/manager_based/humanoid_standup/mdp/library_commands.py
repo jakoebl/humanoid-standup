@@ -5,7 +5,6 @@ from pathlib import Path
 
 import torch
 from isaaclab.utils import configclass
-from isaaclab.utils.math import quat_apply, quat_inv, quat_mul, yaw_quat
 
 from .commands import MotionCommand, MotionCommandCfg, MotionLoader
 from ..motion_data import resolve_motion_files
@@ -49,14 +48,6 @@ class MulticlipMotionCommand(MotionCommand):
         self.metrics["clip_id"] = torch.zeros(self.num_envs, device=self.device)
         self.clip_names = [Path(path).stem for path in self.motion.paths]
         self.clip_lie_down = torch.tensor([name.startswith("lie_down") for name in self.clip_names], device=self.device)
-        clip_indexes = {name: index for index, name in enumerate(self.clip_names)}
-        self.lie_down_end_steps = torch.full((len(self.clip_names),), -1, dtype=torch.long, device=self.device)
-        for stand_up, lie_down in cfg.lie_down_end_spawns.items():
-            if stand_up in clip_indexes and lie_down in clip_indexes:
-                lie_down_index = clip_indexes[lie_down]
-                self.lie_down_end_steps[clip_indexes[stand_up]] = (
-                    self.motion.offsets[lie_down_index] + self.motion.lengths[lie_down_index] - 1)
-        self.reference_steps_after_spawn = torch.full((self.num_envs,), -1, dtype=torch.long, device=self.device)
 
     def reset(self, env_ids=None):
         clip_ids = self.clip_ids[env_ids]
@@ -108,48 +99,7 @@ class MulticlipMotionCommand(MotionCommand):
             else:
                 raise ValueError(f"Unknown sampling mode: {self.cfg.sampling_mode}")
             self.time_steps[selected] = self.motion.offsets[clip_id] + frames
-        self._sample_lie_down_end_spawns(env_ids)
         self.metrics["clip_id"][env_ids] = self.clip_ids[env_ids].float()
-
-    def _sample_lie_down_end_spawns(self, env_ids):
-        """Spawn some stand-up episodes in the final pose of a lie-down clip, tracking the stand-up clip from its start."""
-        spawn_steps = self.lie_down_end_steps[self.clip_ids[env_ids]]
-        chosen = (spawn_steps >= 0) & (torch.rand(len(env_ids), device=self.device)
-                                       < self.cfg.lie_down_end_spawn_probability)
-        spawned = env_ids[chosen]
-        self.reference_steps_after_spawn[spawned] = self.motion.offsets[self.clip_ids[spawned]]
-        self.time_steps[spawned] = spawn_steps[chosen]
-
-    def _resample_command(self, env_ids):
-        super()._resample_command(env_ids)
-        spawned = torch.where(self.reference_steps_after_spawn >= 0)[0]
-        self._align_spawns_with_reference_start(spawned)
-        self.time_steps[spawned] = self.reference_steps_after_spawn[spawned]
-        self.reference_steps_after_spawn[spawned] = -1
-        self.update_relative_body_poses()
-
-    def _align_spawns_with_reference_start(self, spawned):
-        """Move and yaw the spawned robots so their anchor starts where the stand-up reference anchor starts."""
-        anchor = self.motion_anchor_body_index
-        spawn_steps = self.time_steps[spawned]
-        reference_steps = self.reference_steps_after_spawn[spawned]
-        spawn_anchor_pos = self.motion.body_pos_w[spawn_steps, anchor]
-        reference_anchor_pos = self.motion.body_pos_w[reference_steps, anchor]
-        yaw = yaw_quat(quat_mul(self.motion.body_quat_w[reference_steps, anchor],
-                                quat_inv(self.motion.body_quat_w[spawn_steps, anchor])))
-        origins = self._env.scene.env_origins[spawned]
-        root_state = self.robot.data.root_state_w[spawned].clone()
-        pivot = origins + spawn_anchor_pos
-        target = pivot.clone()
-        target[:, :2] = origins[:, :2] + reference_anchor_pos[:, :2]
-        root_state[:, :3] = target + quat_apply(yaw, root_state[:, :3] - pivot)
-        root_state[:, 3:7] = quat_mul(yaw, root_state[:, 3:7])
-        root_state[:, 7:10] = quat_apply(yaw, root_state[:, 7:10])
-        root_state[:, 10:13] = quat_apply(yaw, root_state[:, 10:13])
-        self.robot.write_root_state_to_sim(root_state, env_ids=spawned)
-        self.robot.reset(spawned)
-        self._env.sim.physics_sim_view.update_articulations_kinematic()
-        self.robot.update(self._env.physics_dt)
 
     def _record_failures(self, env_ids):
         failed = env_ids[self._env.termination_manager.terminated[env_ids]]
@@ -179,7 +129,3 @@ class MulticlipMotionCommandCfg(MotionCommandCfg):
     motion_files: list[str] = []
     play_clip_index: int | None = None
     hold_final_frame: bool = False
-    lie_down_end_spawns: dict[str, str] = {}
-    """Stand-up clip name -> lie-down clip name whose final frame can replace the stand-up start pose."""
-    lie_down_end_spawn_probability: float = 0.0
-    """Fraction of resets of a mapped stand-up clip that spawn in the lie-down end pose."""
